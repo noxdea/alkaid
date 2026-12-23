@@ -15,3 +15,13 @@ unless MatchData.method_defined?(:byteoffset) && MatchData.method_defined?(:byte
     end
   end
 end
+
+module Alkaid
+  if String.method_defined?(:byteindex)
+    def self.match_from_byte(source, expression, position) = source.byteindex(expression, position) && $~
+  else
+    def self.match_from_byte(source, expression, position)
+      with_regexp_timeout(expression) { expression.match(source, source.byteslice(0, position).length) }
+    end
+  end
+end

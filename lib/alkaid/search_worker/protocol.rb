@@ -61,8 +61,8 @@ module Alkaid::SearchWorker
     when :matches
       value.length == 2 && value[1].is_a?(Array) && value[1].length <= MATCH_BATCH &&
         value[1].all? do |entry|
-          entry.is_a?(Array) && entry.length == 3 && positive_integer?(entry[0]) &&
-            nonnegative_integer?(entry[1]) && nonnegative_integer?(entry[2]) && entry[1] <= entry[2]
+          entry.is_a?(Array) && entry.length == 2 && entry.all? { |offset| nonnegative_integer?(offset) } &&
+            entry[0] <= entry[1]
         end
     when :progress
       value.length == 3 && nonnegative_integer?(value[1]) && nonnegative_integer?(value[2])

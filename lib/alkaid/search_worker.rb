@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "strscan"
 require_relative "regexp_compat"
 require_relative "match_data_compat"
 
@@ -34,32 +33,26 @@ module Alkaid
           bytes_scanned += bytes
           next unless source
 
-          line_scanner = StringScanner.new(source)
+          raw = source.b
           line_start = 0
-          line_end = next_line_end(line_scanner, line_start)
+          line_end = next_line_end(raw, line_start)
           line_number = 1
+          advance = lambda do |target|
+            next if target < line_end || target.zero?
+            newline = raw.rindex("\n", target - 1)
+            next unless newline && newline >= line_start
+            line_number += raw.byteslice(line_start, newline - line_start + 1).count("\n")
+            line_start = newline + 1
+            line_end = next_line_end(raw, line_start)
+          end
           group = nil
           matches = []
           each_match(source, expression, cancelled) do |match|
             first, last = match.byteoffset(0)
-            while line_end < source.bytesize && first >= line_end
-              line_start = line_end
-              line_end = next_line_end(line_scanner, line_start)
-              line_number += 1
-            end
-            if first == source.bytesize && !source.empty? && source.end_with?("\n")
-              line_start = line_end = source.bytesize
-              line_number += 1
-            end
-
+            advance.call(first)
             number = line_number
             offset = line_start
-            target = last > first ? last - 1 : first
-            while line_end < source.bytesize && target >= line_end
-              line_start = line_end
-              line_end = next_line_end(line_scanner, line_start)
-              line_number += 1
-            end
+            advance.call(last > first ? last - 1 : first)
             current_group = [number, offset, line_end]
             unless group == current_group
               yield [:matches, matches] unless matches.empty?
@@ -68,9 +61,7 @@ module Alkaid
               group = current_group
             end
 
-            relative_first = first - offset
-            column = source.byteslice(offset, relative_first).length + 1
-            matches << [column, relative_first, last - offset]
+            matches << [first - offset, last - offset]
             total += 1
             if matches.length == MATCH_BATCH || (limit && total >= limit)
               yield [:matches, matches]
@@ -116,7 +107,7 @@ module Alkaid
           source << chunk
           return [nil, source.bytesize] if source.bytesize > max_size || chunk.include?("\0")
         end
-        source.force_encoding(Encoding::UTF_8)
+        source.force_encoding(Encoding::UTF_8).freeze
         [source.valid_encoding? ? source : nil, source.bytesize]
       end
     rescue Errno::ENOENT, Errno::EACCES, Errno::EISDIR, Errno::ELOOP
@@ -140,22 +131,20 @@ module Alkaid
 
     def each_match(source, expression, cancelled)
       position = 0
-      loop do
+      while position <= source.bytesize
         check_cancelled(cancelled)
-        match = Alkaid.with_regexp_timeout(expression) { expression.match(source, position) }
+        match = Alkaid.match_from_byte(source, expression, position)
         break unless match
 
         yield match
-        ending = match.end(0)
-        break if match.begin(0) == ending && ending == source.length
-
-        position = ending + (match.begin(0) == ending ? 1 : 0)
+        first, last = match.byteoffset(0)
+        position = first == last ? last + (source.byteslice(last, 4)[0]&.bytesize || 1) : last
       end
     end
 
-    def next_line_end(scanner, offset)
-      scanner.pos = offset
-      scanner.skip_until(/\n/) ? scanner.pos : scanner.string.bytesize
+    def next_line_end(raw, offset)
+      newline = raw.index("\n", offset)
+      newline ? newline + 1 : raw.bytesize
     end
   end
 end

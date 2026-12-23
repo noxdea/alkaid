@@ -164,10 +164,10 @@ module Alkaid
           validate_path(path)
           line = raw.freeze
         when :matches
-          unless path && message[1].all? { |_column, first, last| last <= line.bytesize }
+          unless path && message[1].all? { |_first, last| last <= line.bytesize }
             raise IOError, "invalid search worker response"
           end
-          message[1].each do |_column, first, last|
+          message[1].each do |first, last|
             match = Match.new(path: path.freeze, line_number: number, byte_offset: offset + first,
               line: line, ranges: [first...last].freeze)
             results << match

@@ -310,7 +310,7 @@ class SearchTest < Minitest::Test
       assert_raises(IOError) { Worker.read_frame(StringIO.new([size].pack("N"))) }
     end
     assert_raises(IOError) { Worker.read_frame(StringIO.new([3].pack("N") + "bad")) }
-    [nil, [:line, "a", 0, -1, "x"], [:matches, [[1, 0, 2], :bad]], [:progress, -1, 0],
+    [nil, [:line, "a", 0, -1, "x"], [:matches, [[0, 2], :bad]], [:progress, -1, 0],
      [:batch, 1], [:error, 1], [:unknown]].each do |message|
       assert_raises(IOError) { Worker.validate_message(message) }
     end
@@ -329,7 +329,7 @@ class SearchTest < Minitest::Test
       search = Alkaid::Search.new(root, pattern: "x")
       receive = search.send(:receiver, []) {}
       receive.call([:line, "a", 1, 0, "x"])
-      assert_raises(IOError) { receive.call([:matches, [[1, 0, 2]]]) }
+      assert_raises(IOError) { receive.call([:matches, [[0, 2]]]) }
     end
   end
 
@@ -347,6 +347,29 @@ class SearchTest < Minitest::Test
       assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: [File.join(root, "one")]).run }
       assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: ["nul\0path"]) }
       assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", include: "*.rb") }
+    end
+  end
+
+  def test_dense_and_sparse_matches_report_the_same_lines_as_a_line_by_line_scan
+    with_tree do |root|
+      text = (["日本 x é x\n", "\n", "ab\r\n", "x"] * 300).each_slice(7).map { |lines| lines.join + "\n" * 3 }.join
+      write(root, "a", text)
+      [/x/, /é|\r/, /x$/, /^x日/, /^$/].each do |expression|
+        offset = 0
+        expected = text.each_line.with_index(1).flat_map do |line, number|
+          found = line.delete_suffix("\n").to_enum(:scan, expression).map do
+            first, last = Regexp.last_match.byteoffset(0)
+            ["a", number, offset + first, line, [first...last]]
+          end
+          offset += line.bytesize
+          found
+        end
+        actual = Alkaid::Search.new(root, pattern: expression, workers: 1).run
+        actual = actual.map { |match| [match.path, match.line_number, match.byte_offset, match.line, match.ranges] }
+        assert_equal expected, actual, expression.inspect
+      end
+      ending = Alkaid::Search.new(root, pattern: /\z/, workers: 1).run.first
+      assert_equal [text.lines.length + 1, text.bytesize, ""], [ending.line_number, ending.byte_offset, ending.line]
     end
   end
 end
