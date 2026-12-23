@@ -82,12 +82,30 @@ class WalkerTest < Minitest::Test
       listing = lambda do |path|
         raise Errno::EPERM if path.end_with?("/locked")
 
-        children.call(path) + ["caf\xE9"]
+        children.call(path) + ["x\xE9"]
       end
       Dir.stub(:children, listing) do
         assert_equal ["valid"], Alkaid::Walker.new(root).to_a
         assert_equal ["valid"], Alkaid::Search.new(root, pattern: "needle", workers: 1).run.map(&:path)
       end
+    end
+  end
+
+  def test_a_subclass_can_replace_the_directory_listing
+    walker = Class.new(Alkaid::Walker) do
+      private
+
+      def walk(directory, visited, &block)
+        Dir.children(absolute(directory)).sort.each do |name|
+          relative = directory.empty? ? name : File.join(directory, name)
+          visit(relative, relative, relative.count("/") + 1, visited, &block)
+        end
+      end
+    end
+    with_tree do |root|
+      write(root, "a/b", "")
+      write(root, "c", "")
+      assert_equal %w[a/b c], walker.new(root).to_a
     end
   end
 end

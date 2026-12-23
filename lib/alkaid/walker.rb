@@ -48,13 +48,18 @@ module Alkaid
         depth = normalized.count("/") + 1
         next if @max_depth && depth > @max_depth
 
-        # Yield outside the rescuing helpers, so errors raised by the block reach the caller.
-        case kind(relative, normalized)
-        when :directory
-          walk(relative, visited, &block) unless @max_depth && depth >= @max_depth
-        when :file
-          yield normalized
-        end
+        visit(relative, normalized, depth, visited, &block)
+      end
+    end
+
+    # Canopus overrides walk and calls this method, so keep its signature.
+    def visit(relative, normalized, depth, visited, &block)
+      # Yield outside the rescuing helpers, so errors raised by the block reach the caller.
+      case kind(relative, normalized)
+      when :directory
+        walk(relative, visited, &block) unless @max_depth && depth >= @max_depth
+      when :file
+        yield normalized
       end
     end
 

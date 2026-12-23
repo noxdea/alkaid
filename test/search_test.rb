@@ -401,8 +401,8 @@ class SearchTest < Minitest::Test
       assert_equal [15], search.call("foo(")
       assert_equal [30], search.call("::")
       assert_equal [15], search.call("foo()")
-      assert_equal [0, 15], search.call(/fo+ # a word/x)
-      assert_equal [0, 15], search.call("fo+", regexp: true)
+      assert_equal [0, 15], search.call(/foo+ # a word/x)
+      assert_equal [0, 15], search.call("foo+", regexp: true)
       assert_empty search.call("é+")
     end
   end
