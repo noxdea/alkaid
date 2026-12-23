@@ -33,6 +33,8 @@ module Alkaid
           bytes_scanned += bytes
           next unless source
 
+          bom = source.start_with?("\uFEFF") ? 3 : 0
+          source = source.byteslice(bom, source.bytesize - bom).freeze
           raw = source.b
           line_start = 0
           line_end = next_line_end(raw, line_start)
@@ -57,7 +59,7 @@ module Alkaid
             unless group == current_group
               yield [:matches, matches] unless matches.empty?
               matches = []
-              yield [:line, relative, number, offset, source.byteslice(offset, line_end - offset)]
+              yield [:line, relative, number, bom + offset, source.byteslice(offset, line_end - offset)]
               group = current_group
             end
 

@@ -90,14 +90,25 @@ module Alkaid
     end
 
     def expression(pattern, regexp, ignore_case, whole_word)
-      source = pattern.is_a?(Regexp) || regexp ? pattern.to_s : Regexp.escape(pattern)
-      source = pattern.source if pattern.is_a?(Regexp)
-      source = "\\b(?:#{source})\\b" if whole_word
+      source = pattern.is_a?(Regexp) ? pattern.source : utf8(pattern)
+      source = Regexp.escape(source) unless pattern.is_a?(Regexp) || regexp
       options = pattern.is_a?(Regexp) ? pattern.options : 0
+      if whole_word
+        # A trailing comment of an extended pattern would swallow the closing parenthesis.
+        source += "\n" if options.anybits?(Regexp::EXTENDED)
+        # Unlike \b, these also hold next to a pattern that starts or ends with punctuation.
+        source = "(?<![[:word:]])(?:#{source})(?![[:word:]])"
+      end
       options |= Regexp::IGNORECASE if ignore_case
       timeout = pattern.respond_to?(:timeout) ? pattern.timeout : nil
       timeout ||= 0.25
       [Regexp.new(source, options, timeout: timeout), timeout]
+    end
+
+    def utf8(pattern)
+      pattern.encode(Encoding::UTF_8)
+    rescue EncodingError
+      raise ArgumentError, "pattern must be convertible to UTF-8"
     end
 
     def begin_run

@@ -390,4 +390,41 @@ class SearchTest < Minitest::Test
       socket&.close
     end
   end
+
+  def test_whole_word_matches_patterns_bounded_by_punctuation_or_comments
+    with_tree do |root|
+      write(root, "a", "foo(1) xfoo(1) foo()\nA::B ::C :: +é+é\n")
+      search = lambda do |pattern, **options|
+        Alkaid::Search.new(root, pattern: pattern, whole_word: true, workers: 1, **options).run.map(&:byte_offset)
+      end
+      assert_equal [15], search.call("foo(")
+      assert_equal [30], search.call("::")
+      assert_equal [15], search.call("foo()")
+      assert_equal [0, 15], search.call(/fo+ # a word/x)
+      assert_equal [0, 15], search.call("fo+", regexp: true)
+      assert_empty search.call("é+")
+    end
+  end
+
+  def test_literal_patterns_are_converted_to_utf8
+    with_tree do |root|
+      write(root, "a", "日本\n")
+      pattern = "本".encode(Encoding::Windows_31J)
+      assert_equal [3], Alkaid::Search.new(root, pattern: pattern, workers: 1).run.map(&:byte_offset)
+      assert_equal [3], Alkaid::Search.new(root, pattern: pattern, regexp: true, workers: 1).run.map(&:byte_offset)
+      assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "本".b) }
+    end
+  end
+
+  def test_byte_order_mark_is_not_part_of_the_first_line
+    with_tree do |root|
+      write(root, "a", "\uFEFFfoo\nfoo\n")
+      write(root, "b", "\uFEFF")
+      [/^foo/, /\Afoo|^foo/].each do |pattern|
+        matches = Alkaid::Search.new(root, pattern: pattern, workers: 2).run
+        assert_equal [["a", 1, 3, "foo\n", [0...3]], ["a", 2, 7, "foo\n", [0...3]]],
+          matches.map { |match| [match.path, match.line_number, match.byte_offset, match.line, match.ranges] }
+      end
+    end
+  end
 end

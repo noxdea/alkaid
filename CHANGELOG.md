@@ -9,6 +9,12 @@
 - Skip file names that are not valid in the file system encoding, protected
   directories on macOS, sockets, and `paths` entries that cannot exist. Each of
   them aborted the complete search.
+- Match `whole_word` patterns that start or end with punctuation, such as
+  `foo(`, only where no word character touches them. They matched the opposite
+  places before. Extended patterns ending in a comment no longer raise.
+- Convert literal patterns to UTF-8 instead of failing on the first file.
+- Leave a UTF-8 byte order mark out of the first line, so `^` matches after it.
+  `byte_offset` still counts it.
 
 ## 0.1.0 - 2026-09-15
 
