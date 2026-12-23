@@ -31,6 +31,7 @@ Git implementation, or fuzzy matcher.
 - Deterministic ordering across serial and parallel workers
 - Byte-accurate offsets and ranges, including multiline matches
 - Include/exclude globs, file-size and result limits, and whole-word matching
+- Lines of context before and after each match
 - Progress reporting and cancellation with worker cleanup
 - Cycle-safe file walking with pluggable ignore rules
 
@@ -86,6 +87,16 @@ Literal and regular-expression searches support case folding, whole-word
 matching, include/exclude globs, file-size limits, result limits, cancellation,
 and optional symlink or hidden-file traversal. Binary and invalid UTF-8 files
 are skipped.
+
+Pass `context:` to get up to that many lines (at most 100) around each match:
+
+```ruby
+Alkaid::Search.new(Dir.pwd, pattern: "TODO", context: 2).run do |match|
+  puts match.before, match.line, match.after
+end
+```
+
+A running search can be cancelled and reports its progress:
 
 ```ruby
 search.cancel

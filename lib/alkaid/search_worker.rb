@@ -9,6 +9,7 @@ module Alkaid
     MAX_FRAME_BYTES = MAX_FILE_BYTES + (64 << 10)
     READ_BYTES = 64 << 10
     MATCH_BATCH = 128
+    MAX_CONTEXT = 100
 
     module_function
 
@@ -16,7 +17,7 @@ module Alkaid
       raise Cancelled if callback&.call
     end
 
-    def scan(root, paths, expression, max_size, limit, cancelled: nil, batch_sizes: nil)
+    def scan(root, paths, expression, max_size, limit, cancelled: nil, batch_sizes: nil, context: 0)
       total = 0
       files_scanned = bytes_scanned = 0
       cursor = 0
@@ -59,7 +60,8 @@ module Alkaid
             unless group == current_group
               yield [:matches, matches] unless matches.empty?
               matches = []
-              yield [:line, relative, number, bom + offset, source.byteslice(offset, line_end - offset)]
+              yield [:line, relative, number, bom + offset, source.byteslice(offset, line_end - offset),
+                *surrounding_lines(source, raw, offset, line_end, context)]
               group = current_group
             end
 
@@ -119,9 +121,9 @@ module Alkaid
     def run
       STDIN.binmode
       STDOUT.binmode
-      root, paths, source, options, max_size, limit, timeout, batch_sizes = validate_config(read_frame(STDIN))
+      root, paths, source, options, max_size, limit, timeout, batch_sizes, context = validate_config(read_frame(STDIN))
       expression = Regexp.new(source, options, timeout: timeout)
-      scan(root, paths, expression, max_size, limit, batch_sizes: batch_sizes) do |message|
+      scan(root, paths, expression, max_size, limit, batch_sizes: batch_sizes, context: context) do |message|
         write_frame(STDOUT, message)
       end
       write_frame(STDOUT, [:done])
@@ -142,6 +144,23 @@ module Alkaid
         first, last = match.byteoffset(0)
         position = first == last ? last + (source.byteslice(last, 4)[0]&.bytesize || 1) : last
       end
+    end
+
+    def surrounding_lines(source, raw, first, last, count)
+      before = []
+      while before.length < count && first.positive?
+        newline = raw.rindex("\n", first - 2) if first > 1
+        start = newline ? newline + 1 : 0
+        before.unshift(source.byteslice(start, first - start))
+        first = start
+      end
+      after = []
+      while after.length < count && last < raw.bytesize
+        finish = next_line_end(raw, last)
+        after << source.byteslice(last, finish - last)
+        last = finish
+      end
+      [before, after]
     end
 
     def next_line_end(raw, offset)

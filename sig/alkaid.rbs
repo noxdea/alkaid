@@ -14,9 +14,11 @@ module Alkaid
     attr_reader byte_offset: Integer
     attr_reader line: String
     attr_reader ranges: Array[::Range[Integer]]
-    def self.new: (String path, Integer line_number, Integer byte_offset, String line, Array[::Range[Integer]] ranges) -> Match
-                | (path: String, line_number: Integer, byte_offset: Integer, line: String, ranges: Array[::Range[Integer]]) -> Match
-    def with: (?path: String, ?line_number: Integer, ?byte_offset: Integer, ?line: String, ?ranges: Array[::Range[Integer]]) -> Match
+    attr_reader before: Array[String]
+    attr_reader after: Array[String]
+    def self.new: (String path, Integer line_number, Integer byte_offset, String line, Array[::Range[Integer]] ranges, ?Array[String] before, ?Array[String] after) -> Match
+                | (path: String, line_number: Integer, byte_offset: Integer, line: String, ranges: Array[::Range[Integer]], ?before: Array[String], ?after: Array[String]) -> Match
+    def with: (?path: String, ?line_number: Integer, ?byte_offset: Integer, ?line: String, ?ranges: Array[::Range[Integer]], ?before: Array[String], ?after: Array[String]) -> Match
   end
 
   class Progress
@@ -39,11 +41,12 @@ module Alkaid
 
   class Search
     DEFAULT_MAX_FILE_SIZE: Integer
+    MAX_CONTEXT: Integer
     def initialize: (String root, pattern: String | Regexp, ?regexp: bool, ?ignore_case: bool,
       ?whole_word: bool, ?include: Array[String], ?exclude: Array[String], ?ignore: _IgnoreMatcher?,
       ?workers: Integer, ?max_file_size: Integer?, ?max_matches: Integer?, ?follow_symlinks: bool,
       ?hidden: bool, ?max_depth: Integer?, ?extensions: Array[String]?, ?paths: Array[String]?,
-      ?cancelled: ^() -> bool) -> void
+      ?cancelled: ^() -> bool, ?context: Integer) -> void
     def run: () -> Array[Match]
            | () { (Match) -> untyped } -> Array[Match]
     def cancel: () -> nil

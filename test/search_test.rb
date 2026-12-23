@@ -310,7 +310,7 @@ class SearchTest < Minitest::Test
       assert_raises(IOError) { Worker.read_frame(StringIO.new([size].pack("N"))) }
     end
     assert_raises(IOError) { Worker.read_frame(StringIO.new([3].pack("N") + "bad")) }
-    [nil, [:line, "a", 0, -1, "x"], [:matches, [[0, 2], :bad]], [:progress, -1, 0],
+    [nil, [:line, "a", 1, -1, "x", [], []], [:line, "a", 1, 0, "x", ["\xFF"], []], [:matches, [[0, 2], :bad]], [:progress, -1, 0],
      [:batch, 1], [:error, 1], [:unknown]].each do |message|
       assert_raises(IOError) { Worker.validate_message(message) }
     end
@@ -318,17 +318,18 @@ class SearchTest < Minitest::Test
 
   def test_worker_configuration_and_match_ranges_are_validated
     with_tree do |root|
-      valid = [root, ["a"], "x", 0, 1, nil, 0.25, [1]]
+      valid = [root, ["a"], "x", 0, 1, nil, 0.25, [1], 0]
       assert_same valid, Worker.validate_config(valid)
       [valid[0...-1], valid.dup.tap { |entry| entry[1] = ["../outside"] },
        valid.dup.tap { |entry| entry[4] = Worker::MAX_FILE_BYTES + 1 },
-       valid.dup.tap { |entry| entry[7] = [2] }].each do |config|
+       valid.dup.tap { |entry| entry[7] = [2] },
+       valid.dup.tap { |entry| entry[8] = Worker::MAX_CONTEXT + 1 }].each do |config|
         assert_raises(IOError) { Worker.validate_config(config) }
       end
 
       search = Alkaid::Search.new(root, pattern: "x")
       receive = search.send(:receiver, []) {}
-      receive.call([:line, "a", 1, 0, "x"])
+      receive.call([:line, "a", 1, 0, "x", [], []])
       assert_raises(IOError) { receive.call([:matches, [[0, 2]]]) }
     end
   end
@@ -424,6 +425,27 @@ class SearchTest < Minitest::Test
         matches = Alkaid::Search.new(root, pattern: pattern, workers: 2).run
         assert_equal [["a", 1, 3, "foo\n", [0...3]], ["a", 2, 7, "foo\n", [0...3]]],
           matches.map { |match| [match.path, match.line_number, match.byte_offset, match.line, match.ranges] }
+      end
+    end
+  end
+
+  def test_context_returns_the_surrounding_lines
+    with_tree do |root|
+      write(root, "a", "\uFEFFone\n\nthree\r\nfour x x\nfive\nsix")
+      write(root, "b", "x\n")
+      write(root, "c", "\nx")
+      [1, 2].each do |workers|
+        matches = Alkaid::Search.new(root, pattern: "x", workers: workers, context: 2, paths: %w[a b c]).run
+        expected = [["\n", "three\r\n"], ["five\n", "six"]]
+        assert_equal [expected, expected, [["four x x\n", "five\n"], []], [[], []], [["\n"], []]],
+          matches.map { |match| [match.before, match.after] }
+        assert matches.all? { |match| match.before.frozen? && match.after.frozen? && match.before.all?(&:frozen?) }
+      end
+      assert_equal [[], []], Alkaid::Search.new(root, pattern: "three").run.first.then { |match| [match.before, match.after] }
+      assert_equal [["one\n", "\n"], 8], Alkaid::Search.new(root, pattern: /three\r\nfour/, context: 100).run.first
+        .then { |match| [match.before, match.after.join.bytesize] }
+      [-1, 101, 1.5, nil].each do |context|
+        assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", context: context) }
       end
     end
   end

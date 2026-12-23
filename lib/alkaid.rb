@@ -13,18 +13,23 @@ module Alkaid
   module Value
     module_function
 
-    def define(*members)
-      return Data.define(*members) if defined?(Data)
+    def define(*members, **defaults)
+      members += defaults.keys
+      if defined?(Data)
+        return Data.define(*members) { define_method(:initialize) { |**keywords| super(**defaults, **keywords) } }
+      end
 
       Struct.new(*members) do
         members.each { |member| undef_method("#{member}=") }
 
-        def initialize(*values, **keywords)
+        define_method(:initialize) do |*values, **keywords|
           if keywords.empty?
-            raise ArgumentError, "wrong number of arguments" unless values.length == self.class.members.length
+            missing = self.class.members.length - values.length
+            raise ArgumentError, "wrong number of arguments" unless missing.between?(0, defaults.length)
 
-            super(*values)
+            super(*values, *defaults.values.last(missing))
           else
+            keywords = defaults.merge(keywords)
             raise ArgumentError, "cannot mix positional and keyword arguments" unless values.empty?
 
             missing = self.class.members - keywords.keys
@@ -49,7 +54,7 @@ module Alkaid
     end
   end
 
-  Match = Value.define(:path, :line_number, :byte_offset, :line, :ranges)
+  Match = Value.define(:path, :line_number, :byte_offset, :line, :ranges, before: [].freeze, after: [].freeze)
   Progress = Value.define(:files_scanned, :bytes_scanned, :matches)
   private_constant :Value
 end

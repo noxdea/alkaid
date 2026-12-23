@@ -29,11 +29,11 @@ module Alkaid::SearchWorker
   end
 
   def validate_config(value)
-    unless value.is_a?(Array) && value.length == 8
+    unless value.is_a?(Array) && value.length == 9
       raise IOError, "invalid search worker configuration"
     end
 
-    root, paths, source, options, max_size, limit, timeout, batch_sizes = value
+    root, paths, source, options, max_size, limit, timeout, batch_sizes, context = value
     valid_root = root.is_a?(String) && root.valid_encoding? && !root.include?("\0") && File.directory?(root)
     valid_paths = paths.is_a?(Array) && paths.all? { |path| valid_path?(path) }
     valid_source = source.is_a?(String) && source.valid_encoding?
@@ -44,7 +44,9 @@ module Alkaid::SearchWorker
     valid_batches = batch_sizes.is_a?(Array) && batch_sizes.all? do |size|
       size.is_a?(Integer) && size.between?(1, MATCH_BATCH)
     end && batch_sizes.sum == paths.length
-    unless valid_root && valid_paths && valid_source && valid_options && valid_size && valid_limit && valid_timeout && valid_batches
+    valid_context = context.is_a?(Integer) && context.between?(0, MAX_CONTEXT)
+    unless valid_root && valid_paths && valid_source && valid_options && valid_size && valid_limit && valid_timeout && valid_batches &&
+        valid_context
       raise IOError, "invalid search worker configuration"
     end
 
@@ -56,8 +58,10 @@ module Alkaid::SearchWorker
 
     valid = case value[0]
     when :line
-      value.length == 5 && valid_path?(value[1]) && positive_integer?(value[2]) &&
-        nonnegative_integer?(value[3]) && value[4].is_a?(String) && value[4].valid_encoding?
+      value.length == 7 && valid_path?(value[1]) && positive_integer?(value[2]) &&
+        nonnegative_integer?(value[3]) && valid_line?(value[4]) && value[5, 2].all? do |lines|
+          lines.is_a?(Array) && lines.length <= MAX_CONTEXT && lines.all? { |line| valid_line?(line) }
+        end
     when :matches
       value.length == 2 && value[1].is_a?(Array) && value[1].length <= MATCH_BATCH &&
         value[1].all? do |entry|
@@ -88,6 +92,7 @@ module Alkaid::SearchWorker
     !normalized.match?(/\A(?:\/|[A-Za-z]:\/)/) && pieces.none? { |piece| piece.empty? || piece == "." || piece == ".." }
   end
 
+  def valid_line?(line) = line.is_a?(String) && line.valid_encoding?
   def positive_integer?(value) = value.is_a?(Integer) && value.positive?
   def nonnegative_integer?(value) = value.is_a?(Integer) && value >= 0
 end

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `context:` to `Search`, which fills `Match#before` and `Match#after` with
+  the lines around a match.
 - Search non-ASCII files and long lines with many matches in linear instead of
   quadratic time.
 - Raise errors from the block given to `Walker#each`. `Errno::ENOENT`,
