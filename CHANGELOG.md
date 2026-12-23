@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-24
 
 - Add `context:` to `Search`, which fills `Match#before` and `Match#after` with
   the lines around a match.
