@@ -372,4 +372,22 @@ class SearchTest < Minitest::Test
       assert_equal [text.lines.length + 1, text.bytesize, ""], [ending.line_number, ending.byte_offset, ending.line]
     end
   end
+
+  def test_explicit_paths_that_cannot_be_opened_are_skipped
+    with_tree do |root|
+      write(root, "file", "needle\n")
+      paths = ["file", "file/child"]
+      unless Gem.win_platform?
+        require "socket"
+        # Socket paths are limited to about 100 bytes, less than a temporary directory may take.
+        socket = Dir.chdir(root) { UNIXServer.new("socket") }
+        paths.push("socket", "n" * 300)
+      end
+      [1, 2].each do |workers|
+        assert_equal ["file"], Alkaid::Search.new(root, pattern: "needle", workers: workers, paths: paths).run.map(&:path)
+      end
+    ensure
+      socket&.close
+    end
+  end
 end

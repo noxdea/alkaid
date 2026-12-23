@@ -39,28 +39,34 @@ module Alkaid
     def walk(directory, visited, &block)
       return if @cancelled&.call
 
-      absolute_directory = absolute(directory)
-      stat = File.stat(absolute_directory)
-      return unless visited.add?([stat.dev, stat.ino])
-
-      Dir.children(absolute_directory).sort.each do |name|
+      names(directory, visited).each do |name|
         return if @cancelled&.call
-        next if name == ".git" || (!@hidden && name.start_with?("."))
+        next if !name.valid_encoding? || name == ".git" || (!@hidden && name.start_with?("."))
 
         relative = directory.empty? ? name : File.join(directory, name)
         normalized = File::ALT_SEPARATOR ? relative.tr(File::ALT_SEPARATOR, "/") : relative
         depth = normalized.count("/") + 1
         next if @max_depth && depth > @max_depth
 
-        visit(relative, normalized, depth, visited, &block)
-      rescue Errno::ENOENT, Errno::EACCES, Errno::ELOOP
-        next
+        # Yield outside the rescuing helpers, so errors raised by the block reach the caller.
+        case kind(relative, normalized)
+        when :directory
+          walk(relative, visited, &block) unless @max_depth && depth >= @max_depth
+        when :file
+          yield normalized
+        end
       end
-    rescue Errno::ENOENT, Errno::EACCES, Errno::ELOOP
-      nil
     end
 
-    def visit(relative, normalized, depth, visited, &block)
+    def names(directory, visited)
+      path = absolute(directory)
+      stat = File.stat(path)
+      visited.add?([stat.dev, stat.ino]) ? Dir.children(path).sort : []
+    rescue *UNREADABLE
+      []
+    end
+
+    def kind(relative, normalized)
       path = absolute(relative)
       entry = File.lstat(path)
       if entry.symlink?
@@ -73,10 +79,12 @@ module Alkaid
       return if @ignore&.ignored?(normalized, directory: entry.directory?)
 
       if entry.directory?
-        walk(relative, visited, &block) unless @max_depth && depth >= @max_depth
+        :directory
       elsif entry.file?
-        yield normalized
+        :file
       end
+    rescue *UNREADABLE
+      nil
     end
 
     def absolute(relative) = relative.empty? ? root : File.join(root, relative)

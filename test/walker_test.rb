@@ -63,4 +63,31 @@ class WalkerTest < Minitest::Test
         Alkaid::Search.new(root, pattern: "needle", workers: 1, paths: ["back\\slash"]).run.map(&:path)
     end
   end
+
+  def test_errors_raised_by_the_block_reach_the_caller
+    with_tree do |root|
+      write(root, "a/file", "x")
+      write(root, "b", "x")
+      [Errno::ENOENT, Errno::EACCES].each do |error|
+        assert_raises(error) { Alkaid::Walker.new(root).each { raise error } }
+      end
+    end
+  end
+
+  def test_unencodable_names_and_unreadable_directories_are_skipped
+    with_tree do |root|
+      write(root, "valid", "needle")
+      write(root, "locked/file", "needle")
+      children = Dir.method(:children)
+      listing = lambda do |path|
+        raise Errno::EPERM if path.end_with?("/locked")
+
+        children.call(path) + ["caf\xE9"]
+      end
+      Dir.stub(:children, listing) do
+        assert_equal ["valid"], Alkaid::Walker.new(root).to_a
+        assert_equal ["valid"], Alkaid::Search.new(root, pattern: "needle", workers: 1).run.map(&:path)
+      end
+    end
+  end
 end

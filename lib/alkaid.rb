@@ -5,6 +5,11 @@ require_relative "alkaid/version"
 module Alkaid
   class Error < StandardError; end
 
+  # Entries that vanish, are protected or are not regular files are skipped.
+  UNREADABLE = [Errno::ENOENT, Errno::EACCES, Errno::EPERM, Errno::ELOOP, Errno::EISDIR, Errno::ENOTDIR,
+    Errno::ENAMETOOLONG, Errno::ENXIO, Errno::EOPNOTSUPP].freeze
+  private_constant :UNREADABLE
+
   module Value
     module_function
 

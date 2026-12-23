@@ -110,7 +110,7 @@ module Alkaid
         source.force_encoding(Encoding::UTF_8).freeze
         [source.valid_encoding? ? source : nil, source.bytesize]
       end
-    rescue Errno::ENOENT, Errno::EACCES, Errno::EISDIR, Errno::ELOOP
+    rescue *UNREADABLE
       nil
     end
 
