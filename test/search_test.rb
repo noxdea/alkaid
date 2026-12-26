@@ -316,6 +316,25 @@ class SearchTest < Minitest::Test
     end
   end
 
+  def test_time_limit_grows_with_large_files
+    expression = Regexp.new("a", Regexp::IGNORECASE, timeout: 0.25)
+    assert_same expression, Worker.expression_for("a" * Worker::TIMEOUT_BYTES, expression)
+    large = Worker.expression_for("a" * (Worker::TIMEOUT_BYTES * 3), expression)
+    assert_equal [expression, 0.75], [large, large.timeout]
+    unbounded = Regexp.new("a", timeout: Float::INFINITY)
+    assert_same unbounded, Worker.expression_for("a" * (Worker::TIMEOUT_BYTES * 3), unbounded)
+  end
+
+  def test_many_matches_arrive_complete_and_in_order_from_workers
+    with_tree do |root|
+      %w[a b c].each { |path| write(root, path, "x\nyy\n" * 1_000 + "x" * 1_000) }
+      serial, parallel = [1, 3].map { |workers| Alkaid::Search.new(root, pattern: "x", workers: workers).run }
+      assert_equal 6_000, serial.length
+      assert_equal serial, parallel
+      assert_equal serial.first(1_500), Alkaid::Search.new(root, pattern: "x", workers: 3, max_matches: 1_500).run
+    end
+  end
+
   def test_worker_configuration_and_match_ranges_are_validated
     with_tree do |root|
       valid = [root, ["a"], "x", 0, 1, nil, 0.25, [1], 0]

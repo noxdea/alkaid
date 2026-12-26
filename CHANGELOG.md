@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Search with several workers up to 8 times faster when there are many matches.
+  It was slower than a search with one worker.
+- Resolve each directory once instead of once per file.
+- Give each match in a file over 1 MB more time in proportion to the file's size.
+  One large data file could stop a whole search with `Regexp::TimeoutError`.
+
 ## 0.1.1 - 2026-12-24
 
 - Add `context:` to `Search`, which fills `Match#before` and `Match#after` with
