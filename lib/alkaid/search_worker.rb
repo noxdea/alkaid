@@ -9,7 +9,12 @@ module Alkaid
     MAX_FRAME_BYTES = MAX_FILE_BYTES + (64 << 10)
     READ_BYTES = 64 << 10
     MATCH_BATCH = 128
+    FRAME_MESSAGES = 256
+    FRAME_BYTES = 256 << 10
+    FRAME_SECONDS = 0.02
     MAX_CONTEXT = 100
+    TIMEOUT_BYTES = 1 << 20
+    MAX_TIMEOUT = 3600
 
     module_function
 
@@ -21,12 +26,13 @@ module Alkaid
       total = 0
       files_scanned = bytes_scanned = 0
       cursor = 0
+      parents = {}
       batches = batch_sizes ? batch_sizes.map { |size| paths.slice(cursor, size).tap { cursor += size } } : [paths]
       batches.each do |batch|
         limited = false
         batch.each do |relative|
           check_cancelled(cancelled)
-          read = read_source(root, relative, max_size, cancelled)
+          read = read_source(root, relative, max_size, cancelled, parents)
           next unless read
 
           source, bytes = read
@@ -50,7 +56,7 @@ module Alkaid
           end
           group = nil
           matches = []
-          each_match(source, expression, cancelled) do |match|
+          each_match(source, expression_for(source, expression), cancelled) do |match|
             first, last = match.byteoffset(0)
             advance.call(first)
             number = line_number
@@ -88,19 +94,30 @@ module Alkaid
       end
     end
 
-    def read_source(root, relative, max_size, cancelled)
+    # One match may scan the whole file, so the time it may take grows with files over 1 MB.
+    def expression_for(source, expression)
+      timeout = expression.timeout
+      return expression if timeout.nil? || timeout > MAX_TIMEOUT || source.bytesize <= TIMEOUT_BYTES
+
+      Regexp.new(expression.source, expression.options, timeout: timeout * source.bytesize / TIMEOUT_BYTES)
+    end
+
+    def read_source(root, relative, max_size, cancelled, parents = {})
+      linked ||= false
       absolute = File.expand_path(relative, root)
       prefix = root.end_with?(File::SEPARATOR) ? root : root + File::SEPARATOR
       raise ArgumentError, "path outside root" unless absolute.start_with?(prefix)
-
-      real = File.realpath(absolute)
-      raise ArgumentError, "path outside root" unless real == root || real.start_with?(prefix)
 
       flags = File::RDONLY
       # Windows defines NONBLOCK as 1, which aliases WRONLY in File.open.
       windows = RUBY_PLATFORM.match?(/mswin|mingw/)
       flags |= File::NONBLOCK unless windows
-      flags |= File::NOFOLLOW if defined?(File::NOFOLLOW) && !windows
+      nofollow = defined?(File::NOFOLLOW) && !windows
+      flags |= File::NOFOLLOW if nofollow
+      # Neighboring files share their parent, and only a file that is a link itself needs more.
+      real = nofollow && !linked ? real_sibling(absolute, parents) : File.realpath(absolute)
+      raise ArgumentError, "path outside root" unless real == root || real.start_with?(prefix)
+
       File.open(real, flags) do |file|
         file.binmode
         return unless file.stat.file? && file.size <= max_size
@@ -114,8 +131,21 @@ module Alkaid
         source.force_encoding(Encoding::UTF_8).freeze
         [source.valid_encoding? ? source : nil, source.bytesize]
       end
-    rescue *UNREADABLE
-      nil
+    rescue *UNREADABLE => error
+      return if linked || !error.is_a?(Errno::ELOOP)
+
+      linked = true
+      retry
+    end
+
+    def real_sibling(absolute, parents)
+      parent, name = File.split(absolute)
+      unless parents.key?(parent)
+        real = File.realpath(parent)
+        parents.clear
+        parents[parent] = real
+      end
+      File.join(parents[parent], name)
     end
 
     def run
@@ -123,14 +153,25 @@ module Alkaid
       STDOUT.binmode
       root, paths, source, options, max_size, limit, timeout, batch_sizes, context = validate_config(read_frame(STDIN))
       expression = Regexp.new(source, options, timeout: timeout)
+      messages = []
+      bytes = 0
+      written = 0.0
       scan(root, paths, expression, max_size, limit, batch_sizes: batch_sizes, context: context) do |message|
-        write_frame(STDOUT, message)
+        messages << message
+        bytes += message[4].bytesize if message[0] == :line
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        next unless message[0] == :batch || messages.length >= FRAME_MESSAGES || bytes >= FRAME_BYTES ||
+          now - written >= FRAME_SECONDS
+
+        write_frame(STDOUT, messages)
+        messages = []
+        bytes = 0
+        written = now
       end
-      write_frame(STDOUT, [:done])
+      write_frame(STDOUT, messages << [:done])
     rescue StandardError => error
       message = "#{error.class}: #{error.message}".encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
-      write_frame(STDOUT, [:error, message.byteslice(0, 4093).scrub])
-      write_frame(STDOUT, [:done])
+      write_frame(STDOUT, [*messages, [:error, message.byteslice(0, 4093).scrub], [:done]])
     end
 
     def each_match(source, expression, cancelled)

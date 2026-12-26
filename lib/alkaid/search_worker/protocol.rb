@@ -53,6 +53,12 @@ module Alkaid::SearchWorker
     value
   end
 
+  def validate_frame(value)
+    raise IOError, "invalid search worker response" unless value.is_a?(Array)
+
+    value.each { |message| validate_message(message) }
+  end
+
   def validate_message(value)
     raise IOError, "invalid search worker response" unless value.is_a?(Array)
 

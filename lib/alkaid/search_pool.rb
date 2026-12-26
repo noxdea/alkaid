@@ -7,7 +7,7 @@ require_relative "search_worker"
 module Alkaid
   class SearchPool
     BATCH_FILES = SearchWorker::MATCH_BATCH
-    Child = Struct.new(:pid, :input, :output, :queue, :lock, :ready, :writer, :reader, :waiter)
+    Child = Struct.new(:pid, :input, :output, :queue, :lock, :ready, :messages, :writer, :reader, :waiter)
     private_constant :Child
 
     def initialize(root, expression, timeout, max_size, limit, cancelled, context)
@@ -94,9 +94,11 @@ module Alkaid
     def next_message(child)
       loop do
         SearchWorker.check_cancelled(@cancelled)
+        return child.messages.shift unless child.messages.empty?
+
         child.lock.synchronize do
           begin
-            return child.queue.pop(true)
+            child.messages = Array(child.queue.pop(true))
           rescue ThreadError
             child.ready.wait(child.lock, 0.005)
           end
@@ -107,7 +109,7 @@ module Alkaid
     def start_child(files, batch_sizes, progress)
       child_input, input = IO.pipe
       output, child_output = IO.pipe
-      child = Child.new(nil, input, output, SizedQueue.new(2), Mutex.new, ConditionVariable.new)
+      child = Child.new(nil, input, output, SizedQueue.new(2), Mutex.new, ConditionVariable.new, [])
       config = [@root, files, @expression.source, @expression.options, @max_size, @limit, @timeout, batch_sizes, @context]
       child.pid = Process.spawn({"RUBYOPT" => nil, "RUBYLIB" => nil}, RbConfig.ruby, "--disable-gems",
         File.expand_path("search_worker/runner.rb", __dir__), in: child_input, out: child_output, err: File::NULL)
@@ -123,14 +125,11 @@ module Alkaid
       end
       child.reader = Thread.new do
         loop do
-          message = SearchWorker.read_frame(output)
-          SearchWorker.validate_message(message)
-          if message[0] == :progress
-            progress.call(message[1], message[2])
-            next
-          end
-          break unless enqueue(child, message)
-          break if message[0] == :done
+          reports, messages = SearchWorker.validate_frame(SearchWorker.read_frame(output))
+            .partition { |message| message[0] == :progress }
+          reports.each { |_type, files, bytes| progress.call(files, bytes) }
+          break unless messages.empty? || enqueue(child, messages)
+          break if messages.last == [:done]
         end
       rescue StandardError => error
         enqueue(child, error)

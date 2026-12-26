@@ -96,6 +96,13 @@ Alkaid::Search.new(Dir.pwd, pattern: "TODO", context: 2).run do |match|
 end
 ```
 
+A match that takes longer than the pattern's `timeout`, or 0.25 seconds, stops the
+search with an error. Files over 1 MB get proportionally more time:
+
+```ruby
+Alkaid::Search.new(Dir.pwd, pattern: Regexp.new("^\\s*end$", timeout: 1))
+```
+
 A running search can be cancelled and reports its progress:
 
 ```ruby
