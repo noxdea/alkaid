@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2026-12-28
 
 - Add `encodings:` to `Search`, which searches files in UTF-16, Shift_JIS, and other
   encodings instead of skipping them.
