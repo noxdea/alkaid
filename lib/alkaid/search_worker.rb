@@ -16,13 +16,15 @@ module Alkaid
     TIMEOUT_BYTES = 1 << 20
     MAX_TIMEOUT = 3600
 
+    UTF_16_MARKS = {"\xFF\xFE".b => Encoding::UTF_16LE, "\xFE\xFF".b => Encoding::UTF_16BE}.freeze
+
     module_function
 
     def check_cancelled(callback)
       raise Cancelled if callback&.call
     end
 
-    def scan(root, paths, expression, max_size, limit, cancelled: nil, batch_sizes: nil, context: 0)
+    def scan(root, paths, expression, max_size, limit, cancelled: nil, batch_sizes: nil, context: 0, encodings: [])
       total = 0
       files_scanned = bytes_scanned = 0
       cursor = 0
@@ -32,16 +34,17 @@ module Alkaid
         limited = false
         batch.each do |relative|
           check_cancelled(cancelled)
-          read = read_source(root, relative, max_size, cancelled, parents)
+          read = read_source(root, relative, max_size, cancelled, parents, encodings)
           next unless read
 
-          source, bytes = read
+          source, bytes, encoding, mark = read
           files_scanned += 1
           bytes_scanned += bytes
           next unless source
 
           bom = source.start_with?("\uFEFF") ? 3 : 0
           source = source.byteslice(bom, source.bytesize - bom).freeze
+          position = file_offsets(source, encoding, mark) if encoding
           raw = source.b
           line_start = 0
           line_end = next_line_end(raw, line_start)
@@ -71,7 +74,7 @@ module Alkaid
               group = current_group
             end
 
-            matches << [first - offset, last - offset]
+            matches << (encoding ? [first - offset, last - offset, position.call(first)] : [first - offset, last - offset])
             total += 1
             if matches.length == MATCH_BATCH || (limit && total >= limit)
               yield [:matches, matches]
@@ -102,7 +105,7 @@ module Alkaid
       Regexp.new(expression.source, expression.options, timeout: timeout * source.bytesize / TIMEOUT_BYTES)
     end
 
-    def read_source(root, relative, max_size, cancelled, parents = {})
+    def read_source(root, relative, max_size, cancelled, parents = {}, encodings = [])
       linked ||= false
       absolute = File.expand_path(relative, root)
       prefix = root.end_with?(File::SEPARATOR) ? root : root + File::SEPARATOR
@@ -123,19 +126,47 @@ module Alkaid
         return unless file.stat.file? && file.size <= max_size
 
         source = +"".b
+        binary = nil
         while (chunk = file.read([READ_BYTES, max_size - source.bytesize + 1].min))
           check_cancelled(cancelled)
           source << chunk
-          return [nil, source.bytesize] if source.bytesize > max_size || chunk.include?("\0")
+          binary = !(encodings.include?("UTF-16") && UTF_16_MARKS.key?(source.byteslice(0, 2))) if binary.nil?
+          return [nil, source.bytesize] if source.bytesize > max_size || (binary && chunk.include?("\0"))
         end
+        bytes = source.bytesize
         source.force_encoding(Encoding::UTF_8).freeze
-        [source.valid_encoding? ? source : nil, source.bytesize]
+        text, encoding, mark = source.valid_encoding? ? source : decode(source, encodings)
+        [text, bytes, encoding, mark]
       end
     rescue *UNREADABLE => error
       return if linked || !error.is_a?(Errno::ELOOP)
 
       linked = true
       retry
+    end
+
+    # The text in UTF-8, its encoding, and the size of its byte order mark.
+    def decode(source, encodings)
+      encodings.each do |name|
+        encoding, mark = name == "UTF-16" ? [UTF_16_MARKS[source.byteslice(0, 2).b], 2] : [name, 0]
+        next unless encoding
+
+        text = source.byteslice(mark, source.bytesize - mark).force_encoding(encoding)
+        return [text.encode(Encoding::UTF_8), text.encoding, mark] if text.valid_encoding?
+      rescue EncodingError
+        next
+      end
+      [nil, nil, nil]
+    end
+
+    # Converts ascending offsets in the UTF-8 text to offsets in the file.
+    def file_offsets(source, encoding, mark)
+      known, position = 0, mark
+      lambda do |offset|
+        position += source.byteslice(known, offset - known).encode(encoding).bytesize
+        known = offset
+        position
+      end
     end
 
     def real_sibling(absolute, parents)
@@ -151,12 +182,13 @@ module Alkaid
     def run
       STDIN.binmode
       STDOUT.binmode
-      root, paths, source, options, max_size, limit, timeout, batch_sizes, context = validate_config(read_frame(STDIN))
+      root, paths, source, options, max_size, limit, timeout, batch_sizes, context, encodings = validate_config(read_frame(STDIN))
       expression = Regexp.new(source, options, timeout: timeout)
       messages = []
       bytes = 0
       written = 0.0
-      scan(root, paths, expression, max_size, limit, batch_sizes: batch_sizes, context: context) do |message|
+      scan(root, paths, expression, max_size, limit, batch_sizes: batch_sizes, context: context,
+        encodings: encodings) do |message|
         messages << message
         bytes += message[4].bytesize if message[0] == :line
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)

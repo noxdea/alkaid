@@ -10,7 +10,7 @@ module Alkaid
     Child = Struct.new(:pid, :input, :output, :queue, :lock, :ready, :messages, :writer, :reader, :waiter)
     private_constant :Child
 
-    def initialize(root, expression, timeout, max_size, limit, cancelled, context)
+    def initialize(root, expression, timeout, max_size, limit, cancelled, context, encodings)
       @root = root
       @expression = expression
       @timeout = timeout
@@ -18,6 +18,7 @@ module Alkaid
       @limit = limit
       @cancelled = cancelled
       @context = context
+      @encodings = encodings
     end
 
     def run(files, count, progress:)
@@ -110,7 +111,7 @@ module Alkaid
       child_input, input = IO.pipe
       output, child_output = IO.pipe
       child = Child.new(nil, input, output, SizedQueue.new(2), Mutex.new, ConditionVariable.new, [])
-      config = [@root, files, @expression.source, @expression.options, @max_size, @limit, @timeout, batch_sizes, @context]
+      config = [@root, files, @expression.source, @expression.options, @max_size, @limit, @timeout, batch_sizes, @context, @encodings]
       child.pid = Process.spawn({"RUBYOPT" => nil, "RUBYLIB" => nil}, RbConfig.ruby, "--disable-gems",
         File.expand_path("search_worker/runner.rb", __dir__), in: child_input, out: child_output, err: File::NULL)
       child.waiter = Process.detach(child.pid)

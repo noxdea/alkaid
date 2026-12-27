@@ -12,7 +12,7 @@ module Alkaid
     def initialize(root, pattern:, regexp: false, ignore_case: false, whole_word: false,
       include: [], exclude: [], ignore: nil, workers: 4, max_file_size: DEFAULT_MAX_FILE_SIZE,
       max_matches: nil, follow_symlinks: false, hidden: false, max_depth: nil,
-      extensions: nil, paths: nil, cancelled: nil, context: 0)
+      extensions: nil, paths: nil, cancelled: nil, context: 0, encodings: [])
       validate_options(pattern, include, exclude, ignore, workers, max_file_size, max_matches, extensions, paths,
         cancelled, regexp, ignore_case, whole_word, follow_symlinks, hidden)
       unless context.is_a?(Integer) && context.between?(0, MAX_CONTEXT)
@@ -28,6 +28,7 @@ module Alkaid
       @max_file_size = [max_file_size || SearchWorker::MAX_FILE_BYTES, SearchWorker::MAX_FILE_BYTES].min
       @max_matches = max_matches
       @context = context
+      @encodings = encoding_names(encodings)
       @extensions = extensions&.map { |extension| (extension.start_with?(".") ? extension.dup : ".#{extension}").freeze }&.freeze
       @paths = paths&.map(&:dup)&.map(&:freeze)&.freeze
       @external_cancelled = cancelled
@@ -52,7 +53,7 @@ module Alkaid
         parallel(files, [@workers, files.length].min, &receive)
       else
         SearchWorker.scan(@root, files, @expression, @max_file_size, @max_matches,
-          cancelled: method(:cancelled?), context: @context, &receive)
+          cancelled: method(:cancelled?), context: @context, encodings: @encodings, &receive)
       end
       SearchWorker.check_cancelled(method(:cancelled?))
       results
@@ -114,6 +115,21 @@ module Alkaid
       pattern.encode(Encoding::UTF_8)
     rescue EncodingError
       raise ArgumentError, "pattern must be convertible to UTF-8"
+    end
+
+    def encoding_names(encodings)
+      raise ArgumentError, "encodings must be an Array" unless encodings.is_a?(Array)
+
+      encodings.map do |name|
+        encoding = Encoding.find(name)
+        # Stateful encodings have no byte offsets, and UTF-16 is told by its byte order mark.
+        raise ArgumentError, "unsupported encoding: #{name}" unless encoding == Encoding::UTF_16 || encoding.ascii_compatible?
+
+        Encoding::Converter.new(encoding, Encoding::UTF_8) unless encoding == Encoding::UTF_8
+        encoding.name
+      rescue TypeError, EncodingError
+        raise ArgumentError, "unsupported encoding: #{name.inspect}"
+      end.freeze
     end
 
     def begin_run
@@ -184,8 +200,8 @@ module Alkaid
           unless path && message[1].all? { |_first, last| last <= line.bytesize }
             raise IOError, "invalid search worker response"
           end
-          message[1].each do |first, last|
-            match = Match.new(path: path.freeze, line_number: number, byte_offset: offset + first,
+          message[1].each do |first, last, position|
+            match = Match.new(path: path.freeze, line_number: number, byte_offset: position || offset + first,
               line: line, ranges: [first...last].freeze, before: before, after: after)
             results << match
             update_progress(matches: 1)
@@ -212,7 +228,7 @@ module Alkaid
 
     def parallel(files, count)
       progress = ->(scanned, bytes) { update_progress(files_scanned: scanned, bytes_scanned: bytes) }
-      SearchPool.new(@root, @expression, @timeout, @max_file_size, @max_matches, method(:cancelled?), @context).run(files, count,
+      SearchPool.new(@root, @expression, @timeout, @max_file_size, @max_matches, method(:cancelled?), @context, @encodings).run(files, count,
         progress: progress) do |message|
         yield message
       end

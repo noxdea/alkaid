@@ -29,11 +29,11 @@ module Alkaid::SearchWorker
   end
 
   def validate_config(value)
-    unless value.is_a?(Array) && value.length == 9
+    unless value.is_a?(Array) && value.length == 10
       raise IOError, "invalid search worker configuration"
     end
 
-    root, paths, source, options, max_size, limit, timeout, batch_sizes, context = value
+    root, paths, source, options, max_size, limit, timeout, batch_sizes, context, encodings = value
     valid_root = root.is_a?(String) && root.valid_encoding? && !root.include?("\0") && File.directory?(root)
     valid_paths = paths.is_a?(Array) && paths.all? { |path| valid_path?(path) }
     valid_source = source.is_a?(String) && source.valid_encoding?
@@ -46,7 +46,7 @@ module Alkaid::SearchWorker
     end && batch_sizes.sum == paths.length
     valid_context = context.is_a?(Integer) && context.between?(0, MAX_CONTEXT)
     unless valid_root && valid_paths && valid_source && valid_options && valid_size && valid_limit && valid_timeout && valid_batches &&
-        valid_context
+        valid_context && encodings.is_a?(Array) && encodings.all?(String)
       raise IOError, "invalid search worker configuration"
     end
 
@@ -71,7 +71,7 @@ module Alkaid::SearchWorker
     when :matches
       value.length == 2 && value[1].is_a?(Array) && value[1].length <= MATCH_BATCH &&
         value[1].all? do |entry|
-          entry.is_a?(Array) && entry.length == 2 && entry.all? { |offset| nonnegative_integer?(offset) } &&
+          entry.is_a?(Array) && entry.length.between?(2, 3) && entry.all? { |offset| nonnegative_integer?(offset) } &&
             entry[0] <= entry[1]
         end
     when :progress

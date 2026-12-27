@@ -46,7 +46,7 @@ module Alkaid
       ?whole_word: bool, ?include: Array[String], ?exclude: Array[String], ?ignore: _IgnoreMatcher?,
       ?workers: Integer, ?max_file_size: Integer?, ?max_matches: Integer?, ?follow_symlinks: bool,
       ?hidden: bool, ?max_depth: Integer?, ?extensions: Array[String]?, ?paths: Array[String]?,
-      ?cancelled: ^() -> bool, ?context: Integer) -> void
+      ?cancelled: ^() -> bool, ?context: Integer, ?encodings: Array[String | Encoding]) -> void
     def run: () -> Array[Match]
            | () { (Match) -> untyped } -> Array[Match]
     def cancel: () -> nil

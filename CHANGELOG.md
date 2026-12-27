@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `encodings:` to `Search`, which searches files in UTF-16, Shift_JIS, and other
+  encodings instead of skipping them.
 - Search with several workers up to 8 times faster when there are many matches.
   It was slower than a search with one worker.
 - Resolve each directory once instead of once per file.

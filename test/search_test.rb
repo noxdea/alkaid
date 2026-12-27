@@ -337,7 +337,7 @@ class SearchTest < Minitest::Test
 
   def test_worker_configuration_and_match_ranges_are_validated
     with_tree do |root|
-      valid = [root, ["a"], "x", 0, 1, nil, 0.25, [1], 0]
+      valid = [root, ["a"], "x", 0, 1, nil, 0.25, [1], 0, []]
       assert_same valid, Worker.validate_config(valid)
       [valid[0...-1], valid.dup.tap { |entry| entry[1] = ["../outside"] },
        valid.dup.tap { |entry| entry[4] = Worker::MAX_FILE_BYTES + 1 },
@@ -446,6 +446,32 @@ class SearchTest < Minitest::Test
           matches.map { |match| [match.path, match.line_number, match.byte_offset, match.line, match.ranges] }
       end
     end
+  end
+
+  def test_files_in_other_encodings_report_offsets_in_the_file
+    with_tree do |root|
+      text = "\u691C\u7D22 one\n\u7D50\u679C \u691C\u7D22 \u691C\u7D22\n"
+      files = {"euc" => text.encode("EUC-JP"), "sjis" => text.encode("Windows-31J"), "utf8" => text,
+               "wide" => "\uFEFF#{text}".encode("UTF-16LE"), "wide-be" => "\uFEFF#{text}".encode("UTF-16BE")}
+      files.each { |path, bytes| write(root, path, bytes.b) }
+      write(root, "binary", "\u691C\u7D22\0")
+      write(root, "latin", "r\xE9 \x81".b)
+      [1, 3].each do |workers|
+        matches = Alkaid::Search.new(root, pattern: "\u691C\u7D22", workers: workers, encodings: %w[UTF-16 EUC-JP Windows-31J]).run
+        assert_equal files.keys.product([1, 2, 2]), matches.map { |match| [match.path, match.line_number] }
+        matches.each do |match|
+          encoding = {"euc" => "EUC-JP", "sjis" => "Windows-31J", "wide" => "UTF-16LE", "wide-be" => "UTF-16BE"}.fetch(match.path, "UTF-8")
+          needle = "\u691C\u7D22".encode(encoding).b
+          assert_equal needle, files[match.path].b.byteslice(match.byte_offset, needle.bytesize)
+          assert_equal "\u691C\u7D22", match.line.byteslice(match.ranges.first)
+        end
+        assert_equal ["utf8"], Alkaid::Search.new(root, pattern: "\u691C\u7D22", workers: workers).run.map(&:path).uniq
+      end
+    end
+    ["UTF-16LE", "ISO-2022-JP", "nonsense", 1].each do |name|
+      assert_raises(ArgumentError) { Alkaid::Search.new(Dir.pwd, pattern: "x", encodings: [name]) }
+    end
+    assert_raises(ArgumentError) { Alkaid::Search.new(Dir.pwd, pattern: "x", encodings: "UTF-16") }
   end
 
   def test_context_returns_the_surrounding_lines

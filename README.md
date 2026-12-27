@@ -85,8 +85,16 @@ search = Alkaid::Search.new(Dir.pwd, pattern: /error/i, ignore: ignore)
 
 Literal and regular-expression searches support case folding, whole-word
 matching, include/exclude globs, file-size limits, result limits, cancellation,
-and optional symlink or hidden-file traversal. Binary and invalid UTF-8 files
-are skipped.
+and optional symlink or hidden-file traversal. Binary files and files that are not
+valid UTF-8 are skipped.
+
+Pass `encodings:` to search files that are not UTF-8 too. The first encoding in which
+a file is valid counts, and `UTF-16` needs a byte order mark. `line` is in UTF-8, and
+`byte_offset` counts the bytes of the file:
+
+```ruby
+Alkaid::Search.new(Dir.pwd, pattern: "検索", encodings: ["UTF-16", "EUC-JP", "Windows-31J"])
+```
 
 Pass `context:` to get up to that many lines (at most 100) around each match:
 
