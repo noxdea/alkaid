@@ -521,6 +521,7 @@ class SearchTest < Minitest::Test
       [1, 3].each do |workers|
         matches = Alkaid::Search.new(root, pattern: "\u691C\u7D22", workers: workers, encodings: %w[UTF-16 EUC-JP Windows-31J]).run
         assert_equal files.keys.product([1, 2, 2]), matches.map { |match| [match.path, match.line_number] }
+        assert_equal matches.length, matches.uniq { |match| [match.path, match.byte_offset] }.length
         matches.each do |match|
           encoding = {"euc" => "EUC-JP", "sjis" => "Windows-31J", "wide" => "UTF-16LE", "wide-be" => "UTF-16BE"}.fetch(match.path, "UTF-8")
           needle = "\u691C\u7D22".encode(encoding).b
@@ -583,7 +584,7 @@ class SearchTest < Minitest::Test
     with_tree do |root|
       write(root, "file", "x\n")
       File.symlink("file", File.join(root, "link"))
-      File.symlink(__FILE__, File.join(root, "outside"))
+      File.symlink(File.expand_path(__FILE__), File.join(root, "outside"))
 
       assert_equal %w[file link], Alkaid::Search.new(root, pattern: "x", paths: %w[link file], workers: 1).run.map(&:path)
       assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: %w[outside], workers: 1).run }
