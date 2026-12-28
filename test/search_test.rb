@@ -489,6 +489,8 @@ class SearchTest < Minitest::Test
       assert_equal [[], []], Alkaid::Search.new(root, pattern: "three").run.first.then { |match| [match.before, match.after] }
       assert_equal [["one\n", "\n"], 8], Alkaid::Search.new(root, pattern: /three\r\nfour/, context: 100).run.first
         .then { |match| [match.before, match.after.join.bytesize] }
+      File.binwrite(File.join(root, "c"), "\nfoo\nbar")
+      assert_equal ["\n", "foo\n"], Alkaid::Search.new(root, pattern: "bar", context: 4).run.first.before
       [-1, 101, 1.5, nil].each do |context|
         assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", context: context) }
       end

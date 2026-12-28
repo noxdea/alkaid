@@ -222,7 +222,7 @@ module Alkaid
     def surrounding_lines(source, raw, first, last, count)
       before = []
       while before.length < count && first.positive?
-        newline = raw.rindex("\n", first - 2) if first > 1
+        newline = first > 1 ? raw.rindex("\n", first - 2) : nil
         start = newline ? newline + 1 : 0
         before.unshift(source.byteslice(start, first - start))
         first = start

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Give the right context lines for a match in a file that starts with an empty line.
+  Empty strings took the place of the first line.
+
 ## 0.1.2 - 2026-12-28
 
 - Add `encodings:` to `Search`, which searches files in UTF-16, Shift_JIS, and other
