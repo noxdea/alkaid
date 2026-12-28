@@ -496,4 +496,31 @@ class SearchTest < Minitest::Test
       end
     end
   end
+
+  def test_a_search_in_this_process_stops_at_the_limit_and_counts_what_it_read
+    with_tree do |root|
+      %w[a b c].each { |path| write(root, path, "\uFEFFx\nxx\n") }
+      [1, 2, 3, 4, 200].each do |limit|
+        serial, parallel = [1, 3].map { |workers| Alkaid::Search.new(root, pattern: "x", workers: workers, max_matches: limit) }
+        result = serial.run
+
+        assert_equal [limit, 9].min, result.length
+        assert_equal result, parallel.run
+        assert_equal Alkaid::Progress.new(files_scanned: (result.length / 3.0).ceil, bytes_scanned: (result.length / 3.0).ceil * 8, matches: result.length), serial.progress
+        assert_equal result, serial.run, "a search can run again"
+      end
+    end
+  end
+
+  def test_an_explicit_path_may_be_a_link_inside_the_root
+    skip "links need a privilege on Windows" if Gem.win_platform?
+    with_tree do |root|
+      write(root, "file", "x\n")
+      File.symlink("file", File.join(root, "link"))
+      File.symlink(__FILE__, File.join(root, "outside"))
+
+      assert_equal %w[file link], Alkaid::Search.new(root, pattern: "x", paths: %w[link file], workers: 1).run.map(&:path)
+      assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: %w[outside], workers: 1).run }
+    end
+  end
 end
