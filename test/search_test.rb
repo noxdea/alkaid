@@ -62,10 +62,13 @@ class SearchTest < Minitest::Test
       write(root, "invalid", "needle\n\xff".b)
       write(root, "large", "needle!!!")
       write(root, "valid", "needle\n")
-      search = Alkaid::Search.new(root, pattern: "needle", max_file_size: 8, workers: 2,
-        paths: %w[binary invalid large missing valid])
-      assert_equal ["valid"], search.run.map(&:path)
-      assert_equal Alkaid::Progress.new(files_scanned: 3, bytes_scanned: 23, matches: 1), search.progress
+      [1, 2].each do |workers|
+        search = Alkaid::Search.new(root, pattern: "needle", max_file_size: 8, workers: workers,
+          paths: %w[binary invalid large missing valid])
+        assert_equal Alkaid::Progress.new(files_scanned: 0, bytes_scanned: 0, matches: 0), search.progress
+        assert_equal ["valid"], search.run.map(&:path)
+        assert_equal Alkaid::Progress.new(files_scanned: 3, bytes_scanned: 23, matches: 1), search.progress
+      end
 
       File.open(File.join(root, "hard-limit"), "wb") { |file| file.truncate(Worker::MAX_FILE_BYTES + 1) }
       assert_empty Alkaid::Search.new(root, pattern: /./, max_file_size: nil, workers: 1,
@@ -118,6 +121,12 @@ class SearchTest < Minitest::Test
           matches.map { |match| [match.path, match.line_number, match.byte_offset, match.line, match.ranges] }
       end
       assert_equal [17], Alkaid::Search.new(root, pattern: /\z/, workers: 1, paths: ["a"]).run.map(&:byte_offset)
+      write(root, "short", "foo\nb\nc")
+      {/foo\nb/ => "foo\nb\n", /foo\n/ => "foo\n", /b\nc/ => "b\nc"}.each do |pattern, line|
+        assert_equal [line], Alkaid::Search.new(root, pattern: pattern, workers: 1, paths: ["short"]).run.map(&:line)
+      end
+      write(root, "short", "x")
+      assert_equal [[1, "x"]], Alkaid::Search.new(root, pattern: /\z/, workers: 1, paths: ["short"]).run.map { |match| [match.byte_offset, match.line] }
     end
   end
 
@@ -167,7 +176,7 @@ class SearchTest < Minitest::Test
     with_tree do |root|
       write(root, "one", "x")
       calls = 0
-      paths = Array.new(1_000) { |index| "missing-#{index}" }
+      paths = Array.new(1_000) { |index| "missing-#{index}" } << "../refused"
       search = Alkaid::Search.new(root, pattern: "x", workers: 1, paths: paths,
         cancelled: -> { (calls += 1) >= 5 })
       assert_empty search.run
@@ -186,6 +195,27 @@ class SearchTest < Minitest::Test
 
       assert_empty search.run
       assert_equal 5, calls
+    end
+  end
+
+  def test_cancelling_at_the_last_match_discards_the_results_and_the_search_can_run_again
+    with_tree do |root|
+      write(root, "one", "x")
+      search = Alkaid::Search.new(root, pattern: "x", workers: 1)
+      assert_empty search.run { search.cancel }
+      assert_equal ["one"], search.run.map(&:path)
+      assert_equal 1, search.progress.matches
+    end
+  end
+
+  def test_a_running_search_cannot_be_started_again
+    with_tree do |root|
+      write(root, "one", "x")
+      search = Alkaid::Search.new(root, pattern: "x", workers: 1)
+      result = search.run do
+        2.times { assert_raises(Alkaid::Error) { search.run } }
+      end
+      assert_equal 1, result.length
     end
   end
 
@@ -256,21 +286,36 @@ class SearchTest < Minitest::Test
 
   def test_worker_crash_does_not_stop_healthy_partitions
     with_tree do |root|
-      %w[a b].each { |path| write(root, path, "x") }
-      spawn, calls, streamed, pids = Process.method(:spawn), 0, [], []
-      replacement = lambda do |*args, **options|
-        calls += 1
-        (calls == 1 ? spawn.call(*args[0...-1], "-e", "exit! 17", **options) : spawn.call(*args, **options)).tap do |pid|
-          pids << pid
+      paths = Array.new(300) { |index| format("%03d", index) }
+      paths.each { |path| write(root, path, "x") }
+      # The first worker gets the first and the last of three batches.
+      [nil, 1].each do |limit|
+        spawn, calls, streamed, pids = Process.method(:spawn), 0, [], []
+        replacement = lambda do |*args, **options|
+          calls += 1
+          (calls == 1 ? spawn.call(*args[0...-1], "-e", "exit! 17", **options) : spawn.call(*args, **options)).tap do |pid|
+            pids << pid
+          end
         end
-      end
-      Process.stub(:spawn, replacement) do
-        assert_raises(IOError, EOFError, Errno::EPIPE) do
-          Alkaid::Search.new(root, pattern: "x", workers: 2).run { |match| streamed << match.path }
+        Process.stub(:spawn, replacement) do
+          assert_raises(IOError, EOFError, Errno::EPIPE) do
+            Alkaid::Search.new(root, pattern: "x", workers: 2, max_matches: limit).run { |match| streamed << match.path }
+          end
         end
+        assert_equal paths[128...256].first(limit || 128), streamed
+        pids.each { |pid| assert_raises(Errno::ECHILD) { Process.waitpid(pid, Process::WNOHANG) } }
       end
+    end
+  end
+
+  def test_an_error_in_one_worker_does_not_stop_the_others
+    with_tree do |root|
+      write(root, "a", "a" * 20_000 + "!")
+      write(root, "b", "x")
+      streamed = []
+      search = Alkaid::Search.new(root, pattern: Regexp.new('^(a+)+\\1$|x', timeout: 0.05), workers: 2)
+      assert_raises(IOError) { search.run { |match| streamed << match.path } }
       assert_equal ["b"], streamed
-      pids.each { |pid| assert_raises(Errno::ECHILD) { Process.waitpid(pid, Process::WNOHANG) } }
     end
   end
 
@@ -293,7 +338,7 @@ class SearchTest < Minitest::Test
       %w[a b].each { |path| write(root, path, "x") }
       serial = Alkaid::Search.new(root, pattern: unbounded, workers: 1)
       parallel = Alkaid::Search.new(root, pattern: unbounded, workers: 2)
-      assert_operator parallel.instance_variable_get(:@timeout), :>, 0
+      assert_equal unbounded.timeout, parallel.instance_variable_get(:@timeout)
       assert_equal 2, serial.run.length
       assert_equal 2, parallel.run.length
     end
@@ -366,7 +411,11 @@ class SearchTest < Minitest::Test
       assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: ["./one"]).run }
       assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: [File.join(root, "one")]).run }
       assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: ["nul\0path"]) }
-      assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", include: "*.rb") }
+      assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", paths: ["one/"]).run }
+      ["*.rb", [1], ["\xFF"], ["a\0"]].each { |include| assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", include: include) } }
+      assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "\xFF") }
+      assert_equal 1, Alkaid::Search.new(root, pattern: "x", workers: 32).run.length
+      assert_empty Alkaid::Search.new(root, pattern: "X", workers: 1).run
     end
   end
 
@@ -401,13 +450,26 @@ class SearchTest < Minitest::Test
         require "socket"
         # Socket paths are limited to about 100 bytes, less than a temporary directory may take.
         socket = Dir.chdir(root) { UNIXServer.new("socket") }
-        paths.push("socket", "n" * 300)
+        File.mkfifo(File.join(root, "pipe"))
+        paths.push("socket", "pipe", "n" * 300)
       end
       [1, 2].each do |workers|
-        assert_equal ["file"], Alkaid::Search.new(root, pattern: "needle", workers: workers, paths: paths).run.map(&:path)
+        search = Alkaid::Search.new(root, pattern: "needle", workers: workers, paths: paths)
+        assert_equal ["file"], search.run.map(&:path)
+        assert_equal 1, search.progress.files_scanned
       end
     ensure
       socket&.close
+    end
+  end
+
+  def test_the_root_of_the_file_system_can_be_searched
+    with_tree do |root|
+      write(root, "file", "needle\n")
+      path = File.realpath(File.join(root, "file"))
+      top = path[/\A(?:[A-Za-z]:)?\//]
+      paths = [path.delete_prefix(top)]
+      assert_equal paths, Alkaid::Search.new(top, pattern: "needle", workers: 1, paths: paths).run.map(&:path)
     end
   end
 
@@ -465,10 +527,12 @@ class SearchTest < Minitest::Test
           assert_equal needle, files[match.path].b.byteslice(match.byte_offset, needle.bytesize)
           assert_equal "\u691C\u7D22", match.line.byteslice(match.ranges.first)
         end
-        assert_equal ["utf8"], Alkaid::Search.new(root, pattern: "\u691C\u7D22", workers: workers).run.map(&:path).uniq
+        [[], ["UTF-8"]].each do |encodings|
+          assert_equal ["utf8"], Alkaid::Search.new(root, pattern: "\u691C\u7D22", workers: workers, encodings: encodings).run.map(&:path).uniq
+        end
       end
     end
-    ["UTF-16LE", "ISO-2022-JP", "nonsense", 1].each do |name|
+    ["UTF-16LE", "ISO-2022-JP", "Emacs-Mule", "nonsense", 1].each do |name|
       assert_raises(ArgumentError) { Alkaid::Search.new(Dir.pwd, pattern: "x", encodings: [name]) }
     end
     assert_raises(ArgumentError) { Alkaid::Search.new(Dir.pwd, pattern: "x", encodings: "UTF-16") }
@@ -491,6 +555,8 @@ class SearchTest < Minitest::Test
         .then { |match| [match.before, match.after.join.bytesize] }
       File.binwrite(File.join(root, "c"), "\nfoo\nbar")
       assert_equal ["\n", "foo\n"], Alkaid::Search.new(root, pattern: "bar", context: 4).run.first.before
+      write(root, "c", "\n\nfoo")
+      assert_equal ["\n", "\n"], Alkaid::Search.new(root, pattern: "foo", context: 4).run.first.before
       [-1, 101, 1.5, nil].each do |context|
         assert_raises(ArgumentError) { Alkaid::Search.new(root, pattern: "x", context: context) }
       end
@@ -500,7 +566,7 @@ class SearchTest < Minitest::Test
   def test_a_search_in_this_process_stops_at_the_limit_and_counts_what_it_read
     with_tree do |root|
       %w[a b c].each { |path| write(root, path, "\uFEFFx\nxx\n") }
-      [1, 2, 3, 4, 200].each do |limit|
+      [1, 2, 3, 4, 5, 200].each do |limit|
         serial, parallel = [1, 3].map { |workers| Alkaid::Search.new(root, pattern: "x", workers: workers, max_matches: limit) }
         result = serial.run
 

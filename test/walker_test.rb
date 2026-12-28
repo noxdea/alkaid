@@ -21,6 +21,8 @@ class WalkerTest < Minitest::Test
       assert_equal %w[a/one.rb b.txt], Alkaid::Walker.new(root, ignore: ignore, max_depth: 2).to_a
       assert_equal %w[.hidden a/one.rb b.txt], Alkaid::Walker.new(root, ignore: ignore, hidden: true, max_depth: 2).to_a
       assert_empty Alkaid::Walker.new(root, max_depth: 0).to_a
+      walker = Alkaid::Walker.new(root)
+      assert_same walker, walker.each {}
     end
   end
 
