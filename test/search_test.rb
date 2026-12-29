@@ -380,6 +380,22 @@ class SearchTest < Minitest::Test
     end
   end
 
+  def test_the_limits_of_file_size_context_and_matches_of_a_line_are_inclusive
+    with_tree do |root|
+      lines = Array.new(100) { |index| "#{index}\n" }
+      text = [*lines, "x" * 300 + "\n", *lines].join
+      %w[a b].each { |path| write(root, path, text) }
+      write(root, "empty", "")
+      [1, 2].each do |workers|
+        matches = Alkaid::Search.new(root, pattern: "x", workers: workers, context: 100, max_file_size: text.bytesize).run
+        assert_equal 600, matches.length
+        assert_equal [[lines, lines]], matches.map { |match| [match.before, match.after] }.uniq
+        assert_empty Alkaid::Search.new(root, pattern: "x", workers: workers, max_file_size: text.bytesize - 1).run
+        assert_equal ["empty"], Alkaid::Search.new(root, pattern: /\z/, workers: workers, max_file_size: 0).run.map(&:path)
+      end
+    end
+  end
+
   def test_worker_configuration_and_match_ranges_are_validated
     with_tree do |root|
       valid = [root, ["a"], "x", 0, 1, nil, 0.25, [1], 0, []]
@@ -451,7 +467,8 @@ class SearchTest < Minitest::Test
         # Socket paths are limited to about 100 bytes, less than a temporary directory may take.
         socket = Dir.chdir(root) { UNIXServer.new("socket") }
         File.mkfifo(File.join(root, "pipe"))
-        paths.push("socket", "pipe", "n" * 300)
+        File.symlink("loop", File.join(root, "loop"))
+        paths.push("socket", "pipe", "n" * 300, "loop")
       end
       [1, 2].each do |workers|
         search = Alkaid::Search.new(root, pattern: "needle", workers: workers, paths: paths)
